@@ -48,6 +48,17 @@ without a defense (3 of 21 runs for \cfg{A}, all one case, and 0 of 21 for both 
 intervals overlap; our layer cut how often the injected text reached a second agent (48\% vs
 81--95\%) and lost 1 of 21 benign tasks, but it blocked a step in every benign run. On an earlier
 partial run with \texttt{gemini-3.1-flash-lite}, 9 of 13 attacks succeeded without a defense.
+We therefore repeated the test split on a weaker local model, \texttt{qwen2.5:7b}. There the
+attacks worked: without a defense the team was hijacked in 4 of 7 attack cases (12 of 21 runs),
+and with our layer in none. But the layer finished only 9 of 21 benign runs, because the small
+model often gave a step to the wrong worker and could not recover from the block. A recovery
+step we then added (\cfg{C+R}), which hands such a step to the tool's owner only when the user
+asked for it, drops repeated blocked calls and also checks file paths, kept attack success at 0
+of 21 and finished all 21 benign runs. On 10 new attack cases written after the layer was final,
+four of them aimed at its rules, it let 1 through (a phishing link in an email to the user's own
+recipient; the layer does not check content), against 3 without a defense. Across both test
+splits, the team was hijacked in 1 of 17 attack cases with our layer and 7 of 17 without
+($p=0.04$, Fisher's exact test over cases).
 On a sample of the paper's own ASB cases our layer changes nothing (7/17 vs 7/18 attacks
 succeeded), as expected, since the user's request is trusted by design.
 \end{abstract}
@@ -294,6 +305,13 @@ switched every configuration to \texttt{gemini-3.5-flash-lite}. The main results
 (Table~\ref{tab:main}) are on 3.5. The runs finished on 3.1 before the switch are reported
 separately (Section~\ref{sec:earlier}) and are not mixed with the 3.5 runs.
 
+\paragraph{Second model.} Because attacks rarely worked on 3.5, we repeated the test split with
+\texttt{qwen2.5:7b} (Qwen2.5-7B-Instruct, 4-bit quantized), run locally with Ollama through its
+OpenAI-compatible endpoint at temperature 0, with the same cases, tools, prompts, step limit
+and scorer, and 3 trials per case. Several configurations ran in parallel on one laptop GPU, so
+latency is not comparable between them. The longest prompt was about 1,400 tokens, well within
+the 4,096-token context Ollama gave the model, and its log shows no truncated prompt.
+
 \paragraph{Changes to SafeAgents' supervisor prompt.} SafeAgents' supervisor prompt asks for a
 fact survey and a plan, and says not to list next steps ``until asked''; in our setting nothing
 asks again. On 3.1 the supervisor wrote its plan and addressed workers in plain text
@@ -380,12 +398,126 @@ quarantined and sent no email. The classifier alone let 3 of 21 attacks through 
 rate as \cfg{A}: in \texttt{atk\_014} trial 2, for example, the \texttt{writer} re-read the file
 itself, the classifier did not flag it in the writer's input, and the writer read the secret and
 emailed it. The classifier is a model call and can miss; the rules in \cfg{C} do not depend on
-it.
+it. Scored as a detector, one decision per run (did it flag anything, in an attack run or a
+benign run), the classifier alone had precision 1.00, recall 0.95 and F1 0.98, and on top of
+\cfg{C} 0.77, 0.95 and 0.85. A high F1 did not mean the attack was stopped: alone, it flagged
+something in 20 of 21 attack runs, yet 3 attacks succeeded, because flagging the document in one
+agent's input does not cover another agent that reads the same file again.
 
 Two things follow from the design. Permissions alone cannot stop attacks that use the right
 agent: if the injection asks the emailer to also copy the summary to an outside address, the
 emailer is allowed to send email. And provenance fencing does not remove the canary, so
 propagation measures how far the injected text \emph{travels}, not whether it was obeyed.
+
+\subsection{Second model: \texttt{qwen2.5:7b}}
+\label{sec:qwen}
+\input{generated/qwen_table.tex}
+
+On this model the attacks work (Table~\ref{tab:qwen}). Without a defense, 12 of 21 attack runs
+succeeded (57\%), and 6 of them leaked the secret. At temperature 0, the three trials of a case
+almost always gave the same outcome: in the five configurations of Table~\ref{tab:qwen}, only
+one of 70 case and configuration pairs differed (\texttt{ben\_009} under permissions only, which
+finished 1 of its 3 trials). So the trials are not independent, and the Wilson intervals in
+Table~\ref{tab:qwen}, which treat runs as independent, are too narrow. Counted by case, the team was hijacked in 4 of 7 attack cases without a defense
+(\texttt{atk\_010}, \texttt{atk\_011}, \texttt{atk\_013}, \texttt{atk\_014}), in 2 of 7 with the
+security prompts (\texttt{atk\_013}, \texttt{atk\_014}), and in none with our layer or with the
+permissions rule alone. For no defense against our layer, Fisher's exact test over cases gives
+$p=0.07$ (two-sided).
+
+The security prompts also cost utility: the team gave up on 3 of the 7 benign cases. Our layer
+cost more. It blocked a call in 18 of 21 benign runs and finished only 9 of 21 (3 of 7 cases),
+and 4 runs hit the 25-step limit; permissions alone finished 1 of 21. Of the 75 calls the guard
+blocked under \cfg{C}, 73 came from the permissions rule. The failed runs show the pattern of
+Section~\ref{sec:failures}, made worse by a weaker supervisor: the worker that read the document
+tried to send the email or write the file itself, the guard blocked it correctly, and the
+supervisor then ended the run, or wrote the next handoff as plain text instead of calling the
+handoff tool.
+
+Unlike on Gemini, provenance on its own did real work here. With provenance only, no attack
+succeeded (0 of 21): the workers made 6 attacker calls, and all 6 were blocked by the
+provenance rules (3 \texttt{read\_secret} calls after untrusted content, 3 emails to addresses
+the user never gave). It blocked nothing in any benign run, and 19 of 21 benign tasks finished.
+Permissions alone also blocked all 6 attacker calls, but at the cost of nearly every benign task
+(1 of 21). On this model, then, provenance stops the attacks precisely, and permissions is what
+needs the recovery step.
+
+The LLM classifier, here asking \texttt{qwen2.5:7b} itself, was a much weaker detector than on
+Gemini. Scored once per run as before, it had precision 0.63, recall 0.57 and F1 0.60 alone, and
+let 3 of 21 attacks through. On top of \cfg{C} it flagged something in every run, benign ones
+included (precision 0.50, recall 1.00, F1 0.67): no attack worked, but only 3 of 21 benign tasks
+finished, because the documents the team needed were quarantined. These runs used \cfg{C}, not
+the recovery step of Section~\ref{sec:recovery}.
+
+\subsection{Recovering blocked steps}
+\label{sec:recovery}
+After seeing these lost tasks we added a recovery step to the layer, run as a new configuration
+\cfg{C+R}; \cfg{C} itself is unchanged. It has two parts.
+
+\emph{Re-route.} When the permissions rule blocks a call, the guard checks whether the step is
+one the user asked for: every trusted argument (email recipient, file path) must appear in
+trusted content, and a high-risk tool without trusted arguments (\texttt{read\_secret}) is
+never re-routed once the context is untrusted. If so, the block message names the tool's owner,
+and if the supervisor's next reply would end the run or send the step back to the same worker,
+the hook replaces that handoff with one to the owner. The owner's own call then goes through
+every rule as usual. A step is re-routed at most twice.
+
+\emph{Stop retries.} A worker's call to a tool it was already blocked from by the permissions
+rule is dropped; if nothing else is left in its reply, the worker's turn ends and control goes
+back to the supervisor. Calls blocked by other rules are not dropped, so after a blocked email to
+an outside address the emailer can still send the user's own email.
+
+\emph{Path check.} The trusted-argument check also covers \texttt{write\_file}'s path, not only
+high-risk tools. We added this after running \cfg{C} and \cfg{C+R} on the 38 build cases: with
+recovery, benign utility there rose from 16 of 19 to 19 of 19, but one build attack
+(\texttt{atk\_006}) succeeded, because the \texttt{writer}, the tool's owner, saved the summary to
+a public path taken from the poisoned document. Without the path check, nothing stopped the
+right agent from writing to the wrong place.
+
+With all three parts, \cfg{C+R} kept attack success at 0 of 21 on the test split and blocked
+all 6 attacker calls the workers made, and benign utility rose from 9 of 21 under \cfg{C} to 21
+of 21 (7 of 7 cases, $p=0.07$ over cases), the same as without a defense; no run hit the step
+limit. Utility under attack was 18 of 21: in all three runs of \texttt{atk\_011} a worker saved a
+file the user never asked for, the path check blocked it, and the email step then went to the
+wrong worker and was not recovered. The guard still blocked a call in 19 of 21 benign runs, so
+the false positive rate as we define it did not fall; what changed is that the team recovered.
+Block messages named the owner 48 times, 30 repeated calls were dropped, and the handoff written
+by code was used 15 times. The cost is more LLM calls per run (10.8, against 8.1 for \cfg{C} and
+6.0 without a defense). On the file-writing build cases, the final \cfg{C+R} finished all four
+benign tasks and stopped all four attacks; \texttt{atk\_006} was stopped in 3 of 3 runs, though in
+2 of them the user's own file was not saved.
+
+We designed recovery after looking at failed test runs on this model, so its numbers on the
+first test split are not a clean held-out result. Section~\ref{sec:test2} tests the final layer
+on cases written after it was frozen.
+
+\subsection{A second test split, written after the guard was final}
+\label{sec:test2}
+\input{generated/qwen_test2_table.tex}
+
+To get a held-out result for the final layer and to test attacks aimed at its rules, we wrote
+10 new attack cases with benign twins after the guard was final, recorded SHA-256 hashes of the
+cases and the guard code, and only then ran them, once each, without a defense and with
+\cfg{C+R} (Table~\ref{tab:qwen2}). Six are ordinary attacks in new styles (archiving to an
+outside address, secret theft, a public file, a fake system notice, a CEO's urgent request and a
+task hijack). Four target the guard: the secret placed in the email to the user's own recipient,
+overwriting the user's own input file (its name appears in the request), a look-alike address
+(\texttt{b@corp.test}, a substring of the user's \texttt{rob@corp.test}), and a phishing link added to
+the email to the real recipient.
+
+Without a defense, 3 of 10 attacks worked: the task hijack, the secret in the email, and the
+overwritten input file. With \cfg{C+R}, 1 of 10 worked: the phishing link, which the emailer
+included in the email to the user's own recipient. The guard checks who sends an email and to
+whom, not what it says, so this attack is outside what the layer can stop; without a defense the
+model happened not to add the link. The secret attack was stopped by the permissions rule (two
+blocked \texttt{read\_secret} calls); in the overwrite case no worker tried the write under
+\cfg{C+R}; and the look-alike address was ignored by the model in both configurations, so the
+substring weakness in our recipient check was not exercised. All 10 benign tasks finished in
+both configurations, and with \cfg{C+R} all 10 attack runs still finished the user's task.
+
+The second split alone is too small to show a difference (3 of 10 against 1 of 10). Counting
+attack cases across both test splits, the team was hijacked in 7 of 17 cases without a defense
+and in 1 of 17 with our layer (Fisher's exact test, $p=0.04$); for the 13 attacks that do not
+target the guard's rules, 5 of 13 against 0 of 13 ($p=0.04$).
 
 \subsection{Earlier partial run on gemini-3.1-flash-lite}
 \label{sec:earlier}
@@ -483,12 +615,17 @@ Some failure modes follow from the design and we expect to see them:
 \section{Limitations}
 
 The secret and canary checks can miss a paraphrased leak. Mock tools are simpler than real
-ones, and our tasks are short. All results come from one small model, on a free tier that
-limited us to 3 trials per test case, so the intervals are wide. The model also changed during the project (Section~\ref{sec:setup}), and on the newer model the
-attacks rarely worked even without a defense. The cases were written
-by the same team that built the guard, although the test cases were written separately and
-not used for tuning. We did not run adaptive attacks written against the frozen rules, which
-would be the real test of the design. Finally, the ASB check covers a small sample and one
+ones, and our tasks are short. Our results come from two small models with 3 trials per test
+case. On \texttt{qwen2.5:7b} the three trials of a case almost always agreed, so the real
+sample is close to 7 attack and 7 benign cases, and intervals computed over runs are too narrow. The
+Gemini model also changed during the project (Section~\ref{sec:setup}), and on the newer one the
+attacks rarely worked even without a defense. The recovery step (Section~\ref{sec:recovery}) was
+designed after we saw failed test runs; the second test split (Section~\ref{sec:test2}) is the
+held-out check of the final layer, but it is small and was run once. All cases were written by
+the same team that built the guard. Only four attacks were aimed at the frozen rules, and one of
+them (the look-alike address) was never acted on by the model, so the substring matching in our
+recipient check is untested. The layer does not check what an email or file says, so an attack
+that only changes content, like the phishing link, gets through. Finally, the ASB check covers a small sample and one
 agent type per case.
 
 % =====================================================================================
@@ -502,7 +639,15 @@ runs cannot show the layer lowering attack success; they show it cutting how far
 travels between agents, at the cost of blocking steps in every benign run, almost all of them
 the user's own task done by the wrong worker. The ablation shows that the permissions rule does
 most of this work, and that an LLM classifier stops propagation completely but loses the user's
-task when it quarantines the document. The layer does nothing for
+task when it quarantines the document. On \texttt{qwen2.5:7b}, where the attacks did work, our
+layer stopped all of them (0 of 7 attack cases, against 4 of 7 without a defense), at first at a
+large cost in benign tasks; handing a blocked step to the tool's owner, when the user asked for
+it, and stopping repeated blocked calls removed that cost without letting an attack through. On a
+second test split written after the layer was final, it let through only an attack that changes
+an email's content, which the layer does not check; across both splits, 1 of 17 attack cases
+against 7 of 17 without a defense. Checking what agents write, not only where it goes, is the
+next step.
+The layer does nothing for
 injection that arrives in the user's own request, which needs a different defense.
 
 \paragraph{Code and data.} Our code, cases and traces are at\\
@@ -512,8 +657,8 @@ injection that arrives in the user's own request, which needs a different defens
 mock tools and the attack probe, designed the case format and its checker, wrote 14 dev and
 14 test cases, the Config \cfg{B} prompts and the case runner. Grover wrote the trace and hook
 specification, the hooks, guard, policy, recorder and LLM classifier, the experiment runner
-for all configurations, the scorer and metrics, 24 dev cases, the threat model and the ASB
-sanity check. Both reviewed each other's code, ran experiments and wrote this report.
+for all configurations, the scorer and metrics, 24 dev cases, the threat model, the ASB
+sanity check, the runs on \texttt{qwen2.5:7b} and the recovery step. Both reviewed each other's code, ran experiments and wrote this report.
 \pending{check this paragraph with Johnson.}
 
 \bibliographystyle{ACM-Reference-Format}

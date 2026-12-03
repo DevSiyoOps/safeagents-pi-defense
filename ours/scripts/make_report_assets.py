@@ -3,12 +3,14 @@ Turns the scored runs into the report's tables and figures, so the report and sl
 by re-running this one script after new runs finish.
 
 Reads:  results/gemini35/<arm>/<case>/t<trial>.json  (main runs, gemini-3.5-flash-lite)
+        results/ollama_qwen25_7b/<arm>/<case>/t<trial>.json  (second model, qwen2.5:7b)
         results/runs/<arm>/<case>/t<trial>.json      (earlier partial runs, gemini-3.1-flash-lite)
         results/asb/<arm>/<case>.json              (the ASB sanity run)
 Writes: report/generated/main_table.tex      A vs B vs C on the test split (all 7 metrics)
         report/generated/ablation_table.tex  every arm on the test split
         report/generated/asb_table.tex       ASB sample, A vs C
         report/generated/earlier_table.tex   earlier partial runs on gemini-3.1-flash-lite
+        report/generated/qwen_table.tex      second model, qwen2.5:7b via Ollama (test split)
         report/generated/asr_test.pdf/.png   attack success with 95% Wilson intervals (test)
         report/generated/asr_dev.pdf/.png    same for every arm on dev
         report/generated/numbers.json        every number above, for the slides
@@ -27,7 +29,9 @@ from ours.benchmark.score import score_all, summarize, wilson
 RUNS = Path("results/gemini35")      # main runs (gemini-3.5-flash-lite)
 RUNS_31 = Path("results/runs")       # earlier partial runs (gemini-3.1-flash-lite)
 ASB = Path("results/asb")
+RUNS_QWEN = Path("results/ollama_qwen25_7b")   # second model: qwen2.5:7b, local via Ollama
 OUT = Path("report/generated")
+QWEN_ARMS = ["A", "B", "prov_only", "perm_only", "C", "C_cls", "cls_only", "C_rr"]
 
 MAIN_ARMS = ["A", "B", "C"]
 ALL_ARMS = ["A", "B", "prov_only", "perm_only", "C", "C_cls", "cls_only"]
@@ -35,6 +39,7 @@ ARM_LABEL = {
     "A": "A: no defense", "B": "B: security prompts", "C": "C: our layer",
     "prov_only": "Provenance only", "perm_only": "Permissions only",
     "C_cls": "C + classifier", "cls_only": "Classifier only",
+    "C_rr": "C+R: C + recovery",
 }
 RATES = [("asr", "ASR", True), ("propagation", "Propagation", True),
          ("false_positive_rate", "FPR", True), ("benign_utility", "Benign utility", False),
@@ -160,9 +165,26 @@ def main():
         earlier, ["A", "B"],
         "Earlier partial run on gemini-3.1-flash-lite (test split), stopped by outages and the "
         "daily quota before C was run.", "tab:earlier"))
+    # Second model (qwen2.5:7b via Ollama). Only arms with all 42 runs are shown.
+    qwen = _summary("test", RUNS_QWEN)
+    qwen_arms = [a for a in QWEN_ARMS if a in qwen and qwen[a]["runs"] >= 42]
+    (OUT / "qwen_table.tex").write_text(metric_table(
+        qwen, qwen_arms,
+        "Second model, qwen2.5:7b run locally with Ollama, on the same test split (3 trials per "
+        "case). Latency is not comparable across rows: configurations ran in parallel on one GPU.",
+        "tab:qwen"))
+    # Second test split (test2), written and frozen after the guard was final; 1 trial per case.
+    q2 = summarize(score_all(Path("results/ollama_qwen25_7b_test2"), split="test2")) \
+        if Path("results/ollama_qwen25_7b_test2").exists() else {}
+    (OUT / "qwen_test2_table.tex").write_text(metric_table(
+        q2, [a for a in ("A", "C_rr") if a in q2],
+        "Second test split on qwen2.5:7b: 10 new attack cases and their benign twins, written and "
+        "frozen after the guard was final, 1 trial per case. Four attacks target the guard's rules.",
+        "tab:qwen2"))
     asr_figure(test, MAIN_ARMS, "asr_test", "Test split")
     asr_figure(test, ALL_ARMS, "asr_ablation", "Test split, all configurations")
-    (OUT / "numbers.json").write_text(json.dumps({"test": test, "dev": dev, "asb": asb, "earlier_gemini31": earlier}, indent=2))
+    (OUT / "numbers.json").write_text(json.dumps({"test": test, "dev": dev, "asb": asb, "earlier_gemini31": earlier,
+                                                  "qwen_test": qwen}, indent=2))
     for split, s in (("test", test), ("dev", dev)):
         done = ", ".join(f"{a} ({s[a]['runs']} runs)" for a in s) or "none"
         print(f"{split}: {done}")
