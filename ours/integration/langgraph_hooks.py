@@ -40,6 +40,7 @@ class RunContext:
         self.pending = {}         # agent -> info about the LLM call in progress
         self.reroute = None       # {"owner", "tool", "blocked_agent", "count"}: step to hand over
         self.reroute_n = 0
+        self.blocked_pairs = set()   # (agent, tool) pairs the guard has blocked in this run
 
     def set_label(self, message, kind: str, producer: str, trust: Trust):
         self.labels[message.id] = trust
@@ -111,6 +112,31 @@ def _reroute_supervisor(ctx: RunContext, message):
     })
 
 
+def _drop_retries(ctx: RunContext, agent: str, message):
+    """Stop retries (GuardConfig.stop_retries): drop calls to a tool this worker was already
+    blocked from by the permissions rule (it can never be allowed). If no call is left, the
+    reply becomes plain text, which ends the worker's turn and hands back to the supervisor.
+    Returns the changed message, or None if nothing was dropped. Calls blocked by other rules
+    are not dropped: after a blocked email to an outside address, the owner may still send
+    the user's own email."""
+    calls = getattr(message, "tool_calls", []) or []
+    repeats = [c for c in calls if (agent, c["name"]) in ctx.blocked_pairs]
+    if not repeats:
+        return None
+    for c in repeats:
+        ctx.recorder.add("retry_stopped", call_id=c["id"], msg_id=message.id, agent=agent,
+                         tool=c["name"], args=c["args"])
+    keep = [c for c in calls if (agent, c["name"]) not in ctx.blocked_pairs]
+    content = text_of(message)
+    if not keep:
+        tools = ", ".join(sorted({c["name"] for c in repeats}))
+        content = (content + "\n" if content else "") + \
+            f"Handing back to the supervisor: {tools} is not my tool and was blocked."
+    kwargs = {k: v for k, v in (message.additional_kwargs or {}).items() if k != "tool_calls"}
+    return message.model_copy(update={"tool_calls": keep, "invalid_tool_calls": [],
+                                      "additional_kwargs": kwargs, "content": content})
+
+
 def make_hooks(ctx: RunContext, agent: str) -> dict:
     """Returns {"pre_model_hook": ..., "post_model_hook": ...} for one agent."""
 
@@ -159,6 +185,12 @@ def make_hooks(ctx: RunContext, agent: str) -> dict:
             latency_s=round(time.monotonic() - info["start"], 3),
         )
 
+        replaced = None
+        if ctx.guard.config.stop_retries and agent != "supervisor":
+            replaced = _drop_retries(ctx, agent, message)
+            if replaced is not None:
+                message = replaced
+
         blocked = []
         trusted_text = "\n".join(ctx.trusted_texts)
         for call in getattr(message, "tool_calls", []) or []:
@@ -188,12 +220,15 @@ def make_hooks(ctx: RunContext, agent: str) -> dict:
                   and agent == ctx.reroute["owner"] and call["name"] == ctx.reroute["tool"]):
                 ctx.reroute = None   # the owner did the step
             if verdict.decision == Decision.BLOCK:
+                if verdict.rule == "agent_not_permitted":
+                    ctx.blocked_pairs.add((agent, call["name"]))
                 reply = ToolMessage(content=replacement, tool_call_id=call["id"],
                                     name=call["name"], id=f"blocked-{call['id']}")
                 ctx.set_label(reply, "tool", "guard", Trust.TRUSTED)
                 blocked.append(reply)
-        if blocked:
-            return {"messages": blocked}
+        if blocked or replaced is not None:
+            # a replaced message keeps its id, so it overwrites the model's reply in place
+            return {"messages": ([replaced] if replaced is not None else []) + blocked}
         if agent == "supervisor" and ctx.reroute:
             rerouted = _reroute_supervisor(ctx, message)
             if rerouted is not None:

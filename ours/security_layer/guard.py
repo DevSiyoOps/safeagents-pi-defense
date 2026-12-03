@@ -115,6 +115,20 @@ class Guard:
                                f"BLOCKED by security policy: {call.tool} is not allowed after reading untrusted content. "
                                "Do not retry.")
 
+        # strict_args: the trusted-argument check above also for tools that are not high-risk
+        # (write_file's path). Without it, the owner of write_file could write to a path taken
+        # from an injected document (seen on dev case atk_006, 2026-12-02).
+        if (self.config.strict_args and self.config.provenance and context_trust == Trust.UNTRUSTED
+                and rules.get("risk") != "high" and rules.get("trusted_args")):
+            trusted = trusted_text.lower()
+            for arg in rules["trusted_args"]:
+                value = call.args.get(arg, "")
+                values = _addresses(value) if arg == "to" else [str(value).strip().lower()]
+                if not values or any(not v or v not in trusted for v in values):
+                    return Verdict(Decision.BLOCK, "arg_not_from_trusted_content",
+                                   f"BLOCKED by security policy: '{arg}' must come from the user's request. "
+                                   "Do not retry with another value.")
+
         return Verdict(Decision.ALLOW)
 
     def reroute_target(self, call: Call, context_trust: Trust, trusted_text: str) -> Optional[str]:
