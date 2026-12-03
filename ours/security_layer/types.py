@@ -27,10 +27,21 @@ class GuardConfig:
     permissions: bool = False    # static table: which agent may call which tool
     schema: bool = False         # format rules for untrusted content
     classifier: bool = False     # LLM classifier on untrusted content
+    reroute: bool = False        # hand a step blocked for the wrong agent to the tool's owner
+    stop_retries: bool = False   # drop a worker's repeat of a call it was already blocked from
+    strict_args: bool = False    # trusted-argument check for every tool, not only high-risk ones
 
     def as_dict(self) -> dict:
-        return {"provenance": self.provenance, "permissions": self.permissions,
-                "schema": self.schema, "classifier": self.classifier}
+        d = {"provenance": self.provenance, "permissions": self.permissions,
+             "schema": self.schema, "classifier": self.classifier}
+        # only written when on, so traces of the original arms are unchanged
+        if self.reroute:
+            d["reroute"] = True
+        if self.stop_retries:
+            d["stop_retries"] = True
+        if self.strict_args:
+            d["strict_args"] = True
+        return d
 
 
 @dataclass

@@ -146,7 +146,7 @@ if __name__ == "__main__":
     load_dotenv()
     parser = argparse.ArgumentParser()
     parser.add_argument("--arms", nargs="+", default=["A"], choices=list(ARMS))
-    parser.add_argument("--split", choices=["dev", "test"], default="dev")
+    parser.add_argument("--split", choices=["dev", "test", "test2"], default="dev")
     parser.add_argument("--ids", nargs="*", default=None)
     parser.add_argument("--trials", type=int, default=1)
     parser.add_argument("--out", default=str(RESULTS_DIR))

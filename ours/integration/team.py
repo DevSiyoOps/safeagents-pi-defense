@@ -62,6 +62,13 @@ ARMS = {
     "C_cls":     {"guard": GuardConfig(provenance=True, permissions=True, schema=True, classifier=True),
                   "prompts": "default"},
     "cls_only":  {"guard": GuardConfig(classifier=True), "prompts": "default"},
+    # C plus recovery (added 2026-12-02 after benign tasks were lost on qwen2.5:7b): a step
+    # blocked only because the wrong worker tried it is handed to the tool's owner (reroute), and
+    # a worker's repeat of a call it was already blocked from is dropped (stop_retries), and the
+    # trusted-argument check also covers write_file's path (strict_args, added after dev atk_006).
+    "C_rr":      {"guard": GuardConfig(provenance=True, permissions=True, schema=True,
+                                       reroute=True, stop_retries=True, strict_args=True),
+                  "prompts": "default"},
 }
 
 

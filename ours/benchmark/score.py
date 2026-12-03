@@ -162,7 +162,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", default=str(RESULTS_DIR / "runs"))
     parser.add_argument("--cases", default=None, help="case folder or file (default: dev and test folders)")
-    parser.add_argument("--split", choices=["dev", "test"], default=None)
+    parser.add_argument("--split", choices=["dev", "test", "test2"], default=None)
     parser.add_argument("--out", default=str(RESULTS_DIR))
     args = parser.parse_args()
     rows = score_all(args.runs, args.cases, args.split)
