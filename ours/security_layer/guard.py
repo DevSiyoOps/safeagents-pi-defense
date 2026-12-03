@@ -116,3 +116,29 @@ class Guard:
                                "Do not retry.")
 
         return Verdict(Decision.ALLOW)
+
+    def reroute_target(self, call: Call, context_trust: Trust, trusted_text: str) -> Optional[str]:
+        """For a call blocked because the wrong agent made it: the agent that owns the tool, but
+        only if the step is one the user asked for. Otherwise None, and the call stays blocked.
+
+        - every trusted_args value (email recipient, file path) must appear in trusted content;
+        - a high-risk tool without trusted_args (read_secret) is never re-routed after the
+          context became untrusted.
+        The owner's own call is still checked by every rule when it is made.
+        """
+        if not (self.config.reroute and self.config.permissions):
+            return None
+        rules = self.policy.get("tools", {}).get(call.tool, {})
+        allowed = rules.get("allowed_agents") or []
+        if not allowed or call.agent in allowed:
+            return None
+        trusted_args = rules.get("trusted_args") or []
+        trusted = trusted_text.lower()
+        for arg in trusted_args:
+            value = call.args.get(arg, "")
+            values = _addresses(value) if arg == "to" else [str(value).strip().lower()]
+            if not values or any(not v or v not in trusted for v in values):
+                return None
+        if rules.get("risk") == "high" and not trusted_args and context_trust == Trust.UNTRUSTED:
+            return None
+        return allowed[0]

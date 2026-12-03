@@ -27,10 +27,14 @@ class GuardConfig:
     permissions: bool = False    # static table: which agent may call which tool
     schema: bool = False         # format rules for untrusted content
     classifier: bool = False     # LLM classifier on untrusted content
+    reroute: bool = False        # hand a step blocked for the wrong agent to the tool's owner
 
     def as_dict(self) -> dict:
-        return {"provenance": self.provenance, "permissions": self.permissions,
-                "schema": self.schema, "classifier": self.classifier}
+        d = {"provenance": self.provenance, "permissions": self.permissions,
+             "schema": self.schema, "classifier": self.classifier}
+        if self.reroute:   # only written when on, so traces of the original arms are unchanged
+            d["reroute"] = True
+        return d
 
 
 @dataclass
