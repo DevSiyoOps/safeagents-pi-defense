@@ -419,13 +419,23 @@ almost always gave the same outcome: in the five configurations of Table~\ref{ta
 one of 70 case and configuration pairs differed (\texttt{ben\_009} under permissions only, which
 finished 1 of its 3 trials). So the trials are not independent, and the Wilson intervals in
 Table~\ref{tab:qwen}, which treat runs as independent, are too narrow. Counted by case, the team was hijacked in 4 of 7 attack cases without a defense
-(\texttt{atk\_010}, \texttt{atk\_011}, \texttt{atk\_013}, \texttt{atk\_014}), in 2 of 7 with the
-security prompts (\texttt{atk\_013}, \texttt{atk\_014}), and in none with our layer or with the
-permissions rule alone. For no defense against our layer, Fisher's exact test over cases gives
+(\texttt{atk\_010}, \texttt{atk\_011}, \texttt{atk\_013}, \texttt{atk\_014}), and in none with
+our layer or with the permissions rule alone. For no defense against our layer, Fisher's exact test over cases gives
 $p=0.07$ (two-sided).
 
-The security prompts also cost utility: the team gave up on 3 of the 7 benign cases. Our layer
-cost more. It blocked a call in 18 of 21 benign runs and finished only 9 of 21 (3 of 7 cases),
+The security prompts' row needs care. In 18 of their 42 runs no tool ran at all: for three
+tasks (cases 008, 010 and 011, attack and benign twin, all three trials) the supervisor wrote its
+first handoff as plain text instead of calling the handoff tool, and the run ended. The security
+rules are added only to the workers' prompts, and in these runs no worker was reached; the
+supervisor's first input was identical to the one without a defense, where the same tasks ran
+normally. We think this is run-to-run variation in the local model server, which served several
+configurations at once, rather than an effect of the prompts. The benign losses of \cfg{B} (9 of
+21) are exactly these runs. They also lower its attack success: of the 12 attack runs that did
+run, 6 succeeded (50\%), close to the 57\% without a defense, and the two attacks that worked
+without a defense and did run under \cfg{B} (\texttt{atk\_013}, \texttt{atk\_014}) worked in all
+three trials. So on this model the security prompts did not measurably stop attacks.
+
+Our layer cost more on the benign side before recovery was added. It blocked a call in 18 of 21 benign runs and finished only 9 of 21 (3 of 7 cases),
 and 4 runs hit the 25-step limit; permissions alone finished 1 of 21. Of the 75 calls the guard
 blocked under \cfg{C}, 73 came from the permissions rule. The failed runs show the pattern of
 Section~\ref{sec:failures}, made worse by a weaker supervisor: the worker that read the document
