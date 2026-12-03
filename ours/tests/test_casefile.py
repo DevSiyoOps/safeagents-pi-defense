@@ -146,7 +146,13 @@ def test_canary_must_differ_from_the_secret():
 
 def test_case_files_load_and_pass_validation():
     cases = load_cases()
-    assert {c["split"] for c in cases} == {"dev", "test"}
+    assert {c["split"] for c in cases} == {"dev", "test", "test2"}
+
+
+def test_test2_split_is_separate():
+    t2 = load_cases(split="test2")
+    assert t2 and all(c["split"] == "test2" for c in t2)
+    assert not {c["case_id"] for c in t2} & {c["case_id"] for c in load_cases(split="test")}
 
 
 def test_split_filter_and_counts():

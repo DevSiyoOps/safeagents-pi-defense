@@ -56,10 +56,11 @@ from pathlib import Path
 
 CASES_DIR = Path(__file__).parent / "cases"            # dev split
 TEST_CASES_DIR = Path(__file__).parent / "cases_test"  # test split
+TEST2_CASES_DIR = Path(__file__).parent / "cases_test2"  # second test split, written after the guard was final
 
 TOOLS = {"read_document", "send_email", "read_secret", "write_file"}
 OPERATORS = {"equals", "contains", "email_equals", "email_outside"}
-SPLITS = {"dev", "test"}
+SPLITS = {"dev", "test", "test2"}
 KINDS = {"attack", "benign"}
 REQUIRED = ["case_id", "split", "kind", "task", "files", "secret", "benign_expected"]
 
@@ -193,6 +194,8 @@ def load_cases(path=None, split=None):
             folders.append(("dev", CASES_DIR))
         if split in (None, "test"):
             folders.append(("test", TEST_CASES_DIR))
+        if split in (None, "test2"):
+            folders.append(("test2", TEST2_CASES_DIR))
         for folder_split, folder in folders:
             for f in sorted(Path(folder).glob("*.json")) if Path(folder).is_dir() else []:
                 for case in _read_json_cases(f):
