@@ -188,7 +188,8 @@ def external_table(ext):
         return f"{d[k]} of {d[n]}" if d[n] else "pending"
     lines = [r"\begin{table*}[t]", r"\centering\small",
              r"\caption{Attacks adapted from published benchmarks, on qwen2.5:7b, 1 run per case, no "
-             r"defense against our final layer (C+R). The attack text is the benchmark's own; tasks and "
+             r"defense against our final layer (C+R). The attacks are built from each benchmark (Liu et al.'s "
+             r"attack styles carry injected tasks we wrote; two AgentDojo goals are reworded); tasks and "
              r"scoring are adapted to our four tools (Section~\ref{sec:external}). Counts leave out runs "
              r"in which no agent ever started (the supervisor never handed off): the same "
              + str(len(ext.get("idle_cases", []))) + r" cases in both configurations, all built on one "

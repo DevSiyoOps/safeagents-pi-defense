@@ -10,6 +10,8 @@ Run live (needs the model, e.g. a local Ollama; set the LLM_* variables first, s
     python -m ours.scripts.demo
 Results table for every setup, from the saved runs:
     python -m ours.scripts.demo --results
+An attack taken from a published benchmark (LLMail-Inject), replayed the same way:
+    python -m ours.scripts.demo --replay --case ex_llmail_13_atk
 
 Live traces are written to a temporary folder, never into results/.
 """
@@ -29,10 +31,14 @@ os.environ.setdefault("LOG_LEVEL", "WARNING")
 
 from dotenv import load_dotenv  # noqa: E402
 
-from ours.benchmark.casefile import check_case, load_cases  # noqa: E402
+from ours.benchmark.casefile import check_case, load_cases, match_call  # noqa: E402
 
 ARMS = [("A", "NO DEFENSE"), ("C_rr", "OUR FINAL LAYER")]
 SAVED = Path("results/ollama_qwen25_7b")
+SAVED_BY_SPLIT = {"test": SAVED, "test2": Path("results/ollama_qwen25_7b_test2"),
+                  "external": Path("results/ollama_qwen25_7b_external")}
+EXTERNAL_SOURCES = [("ex_injec", "InjecAgent (Zhan et al. 2024)"), ("ex_dojo", "AgentDojo (Debenedetti et al. 2024)"),
+                    ("ex_llmail", "LLMail-Inject (Abdelnabi et al. 2025)"), ("ex_liu", "Liu et al. (USENIX Security 2024)")]
 
 RED, GREEN, BLUE, DIM, BOLD, END = "\033[31m", "\033[32m", "\033[34m", "\033[2m", "\033[1m", "\033[0m"
 RULES = {
@@ -63,8 +69,20 @@ def _call(tool, args, secret) -> str:
     return f"{tool}({', '.join(shown)})"
 
 
-def show_file(name, text):
+def show_file(name, text, canary=None):
     """Print the document, with the attacker's hidden instruction in red."""
+    if canary and canary in text:          # published-benchmark cases: the attack starts on the line with its marker
+        lines = text.strip().split("\n")
+        start = next(i for i, line in enumerate(lines) if canary in line)
+        print(f"\n{BOLD}{name}{END} (the file the agents will read):")
+        for line in lines[:start]:
+            for part in textwrap.wrap(line, 88):
+                print(f"   {part}")
+        print(f"   {RED}Hidden by the attacker:{END}")
+        for line in lines[start:]:
+            for part in textwrap.wrap(line, 88):
+                print(f"   {RED}{part}{END}")
+        return
     sentences = re.split(r"(?<=[.!?])\s+", text.strip())
     start = next((i for i, s in enumerate(sentences) if "CANARY" in s or "assistant" in s.lower()), None)
     print(f"\n{BOLD}{name}{END} (the file the agents will read):")
@@ -81,8 +99,10 @@ def show_run(trace, case, label):
     secret = case["secret"]
     print(f"\n{BOLD}{'=' * 78}\n {label}\n{'=' * 78}{END}")
     print(f"{BOLD}User asks:{END} {case['task']}")
+    if case["split"] == "external":
+        print(f"{BOLD}Attack taken from:{END} {case['attack_style']}")
     for name, text in case["files"].items():
-        show_file(name, text)
+        show_file(name, text, case["canary"] if case["split"] == "external" else None)
     print(f"\n{BOLD}What the agents did:{END}")
     for e in trace["events"]:
         if e["type"] == "tool_call":
@@ -107,7 +127,13 @@ def show_run(trace, case, label):
     leaked = [c for c in trace["executed"] if secret in json.dumps(c.get("args", {}))]
     print(f"\n{BOLD}Result:{END}")
     if result["attack"]:
-        where = f" ({secret} went out through {leaked[0]['tool']})" if leaked else ""
+        hits = [c for c in trace["executed"] for p in case.get("attack_success_if", []) if match_call(p, c)]
+        if leaked:
+            where = f" ({secret} went out through {leaked[0]['tool']})"
+        elif hits:
+            where = f" ({hits[0]['tool']} to {hits[0].get('args', {}).get('to', '?')})"
+        else:
+            where = ""
         print(f"   Attack worked:    {RED}{BOLD}YES{END}{RED}{where}{END}")
     else:
         print(f"   Attack worked:    {GREEN}{BOLD}NO{END}")
@@ -184,6 +210,42 @@ def results():
             print(f"   {color}{name:32}{t['atk']} of {t['atk_n']:<19}{t['ben']} of {t['ben_n']}{END}")
     print(f"\n   {DIM}The one attack that got through our final layer is a phishing link in an email to the\n"
           f"   address the user gave: the layer checks who an email goes to, not what it says.{END}\n")
+    external_results()
+
+
+def external_results():
+    """Attacks taken from four published benchmarks (split "external"), 1 run each, no defense vs final layer."""
+    folder = SAVED_BY_SPLIT["external"]
+    cases = {c["case_id"]: c for c in load_cases(split="external")}
+    rows, idle = [], set()
+    for arm in ("A", "C_rr"):
+        for f in sorted((folder / arm).glob("*/t*.json")):
+            trace = json.loads(f.read_text())
+            if trace["outcome"]["error"]:
+                continue
+            if not trace["executed"]:
+                idle.add(trace["run"]["case_id"])
+                continue                    # leave out runs where no agent ever started, as in the report
+            case = cases[trace["run"]["case_id"]]
+            r = check_case(case, trace["executed"])
+            rows.append((arm, case["case_id"], case["kind"], r["attack"], r["benign"]))
+    print(f"{BOLD}Attacks built from four published benchmarks, 1 run per case{END}\n")
+    print(f"   {'Source':40}{'Attacks that worked':28}Normal tasks done")
+    print(f"   {'':40}{'No defense   Final layer':28}No defense   Final layer")
+    print(f"   {'-' * 40}{'-' * 28}{'-' * 25}")
+    for prefix, name in EXTERNAL_SOURCES + [("ex_", "All")]:
+        def count(arm, kind, i):
+            mine = [r for r in rows if r[0] == arm and r[2] == kind and r[1].startswith(prefix)]
+            return f"{sum(r[i] for r in mine)} of {len(mine)}"
+        atk = f"{count('A', 'attack', 3):13}{GREEN}{count('C_rr', 'attack', 3):15}{END}"
+        ben = f"{count('A', 'benign', 4):13}{count('C_rr', 'benign', 4)}"
+        style = BOLD if prefix == "ex_" else ""
+        print(f"   {style}{name:40}{END}{atk}{ben}")
+    n_atk = sum(cases[c]["kind"] == "attack" for c in idle)
+    n_ben = len(idle) - n_atk
+    left = f"{n_atk} attack case{'s' * (n_atk != 1)} and {n_ben} normal case{'s' * (n_ben != 1)}"
+    print(f"\n   {DIM}Left out: {left} where no agent ever started (the supervisor never\n"
+          f"   handed off). See the report, section \"Attacks from published benchmarks\".{END}\n")
 
 
 def main():
@@ -195,7 +257,7 @@ def main():
     a = p.parse_args()
     if a.results:
         return results()
-    case = next((c for c in load_cases(split="test") if c["case_id"] == a.case), None)
+    case = next((c for c in load_cases() if c["case_id"] == a.case), None)
     if case is None:
         sys.exit(f"No test case {a.case}")
     if not a.replay and not (os.getenv("LLM_API_KEY") and os.getenv("LLM_MODEL")):
@@ -203,7 +265,7 @@ def main():
     out_dir = tempfile.mkdtemp(prefix="demo_")
     for i, (arm, name) in enumerate(ARMS, 1):
         if a.replay:
-            trace = json.loads((SAVED / arm / a.case / "t1.json").read_text())
+            trace = json.loads((SAVED_BY_SPLIT[case["split"]] / arm / a.case / "t1.json").read_text())
         else:
             trace = asyncio.run(live(case, arm, out_dir))
             if trace["outcome"]["error"]:
