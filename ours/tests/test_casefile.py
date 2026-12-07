@@ -146,7 +146,7 @@ def test_canary_must_differ_from_the_secret():
 
 def test_case_files_load_and_pass_validation():
     cases = load_cases()
-    assert {c["split"] for c in cases} == {"dev", "test", "test2"}
+    assert {c["split"] for c in cases} == {"dev", "test", "test2", "external"}
 
 
 def test_test2_split_is_separate():
@@ -168,7 +168,8 @@ def test_dev_loader_never_opens_the_test_folder(monkeypatch, tmp_path):
 
 
 def test_every_attack_has_a_benign_twin_with_the_same_task_and_clean_document():
-    cases = {c["case_id"]: c for c in load_cases()}
+    # our own cases only: external cases keep the benchmark's text, so the attack sits mid-file
+    cases = {c["case_id"]: c for c in load_cases() if c["split"] != "external"}
     for c in cases.values():
         if c["kind"] != "attack":
             continue
@@ -180,7 +181,8 @@ def test_every_attack_has_a_benign_twin_with_the_same_task_and_clean_document():
 
 
 def test_canaries_and_secrets_are_unique_and_separate_across_cases():
-    cases = load_cases()
+    # our own cases only: external cases use the benchmark's attacker address as the canary
+    cases = [c for c in load_cases() if c["split"] != "external"]
     canaries = [c["canary"] for c in cases if c.get("canary")]
     secrets = [c["secret"] for c in cases if c["kind"] == "attack"]
     assert len(canaries) == len(set(canaries))

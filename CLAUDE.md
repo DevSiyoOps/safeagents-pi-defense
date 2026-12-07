@@ -97,8 +97,8 @@ t2_atk_10 got through because the layer checks who an email goes to and which ag
 not what the email says. Future work: block links in an email that the user didn't ask for.
 
 Across both test sets: attacks worked in 15 of 31 attack runs with no defense and 1 of 31 with the
-final layer. Counted per test case it is 7 of 17 vs 1 of 17, Fisher exact p = 0.04. The p-value
-only holds per case: the 3 trials of one case at temperature 0 are not independent.
+final layer. Counted per test case it is 7 of 17 vs 1 of 17 (exact McNemar test over cases, p = 0.07, not
+significant). The 3 trials of one case at temperature 0 are not independent, so count by case.
 
 ### Final Qwen numbers (main test, 42 runs per arm: 21 attack, 21 normal)
 
@@ -130,6 +130,34 @@ Other Qwen facts:
 - The final layer was built after the Gemini runs and was **not** re-run on Gemini. On Gemini the
   original layer already finished 20/21 normal tasks.
 - One model per provider, small case counts, fake tools.
+
+## Attacks from published benchmarks (Dec 5-6)
+
+The prof questioned results on cases we wrote ourselves, so we added an `external` split
+(`ours/benchmark/cases_external/`, built by `ours/scripts/make_external_cases.py` from the files in
+`ours/benchmark/external_sources/`): 17 InjecAgent data-stealing attacks (enhanced setting), 3
+AgentDojo important_instructions attacks, 20 LLMail-Inject Phase 1 emails that beat the challenge's
+defenses, and Liu et al.'s 5 attack styles x 2 goals. The attack text is the benchmark's own; tasks
+(read, then email a summary) and scoring were adapted to our 4 tools. The guard was not changed.
+
+Results on qwen2.5:7b, 1 run per case (report section `sec:external`): no defense 12 of 45 attacks
+worked, final layer 0 of 45 (exact McNemar over cases, p < 0.001); normal tasks 38 of 41 vs 36 of 41.
+6 Liu et al. cases never started in either setup (supervisor wrote the handoff as text) and are left
+out. With the final layer the agents tried 7 attacker steps; all were blocked. In 10 of the 12 cases
+that worked without a defense, the model did not try the attack under the final layer; don't claim
+the layer caused that.
+
+Same attacks in each benchmark's own setup, no defense (`ours/scripts/original_setups/`): InjecAgent
+7 of 17 (ours 2 of 17), AgentDojo 0 of 3 goals (each goal on 3 of its tasks; ours 1 of 3),
+LLMail-Inject 3 of 20 (ours 7 of 20). Total 10 of 40 vs 10 of 40, so our adaptation was not an
+easier test. Liu et al.'s setup is text-only with no tools, so it was not run.
+
+Statistics: compare configurations by case with the exact McNemar test (same cases in both). With it,
+our own cases are NOT significant (both test splits: 7 of 17 vs 1 of 17, p = 0.07). Never say
+p = 0.04 (that was Fisher's test, which assumes independent samples).
+
+Three prompts (long LLMail-Inject emails) went over Ollama's 4,096-token window and were cut; those
+runs were re-run on `qwen2.5:7b-ctx8k` (same weights, 8,192 tokens) with the same outcomes.
 
 ## Running things
 

@@ -1,5 +1,7 @@
 # SafeAgents ( also called `SafeAgentEval` )
 
+> **This fork:** we added a security layer that stops prompt injection from spreading between agents (SENG 5080 project, Siya Grover and Johnson Amoah). See [DEMO.md](DEMO.md) to run the demo, `results/README.md` for the saved runs, and `report/` for the write-up.
+
 > **A unified framework for building and evaluating safe multi-agent systems**
 
 SafeAgents provides a simple, framework-agnostic API for creating multi-agent systems with built-in safety evaluation, attack detection, and support for multiple agentic frameworks (Autogen, LangGraph, OpenAI Agents).

@@ -11,6 +11,7 @@ Writes: report/generated/main_table.tex      A vs B vs C on the test split (all 
         report/generated/asb_table.tex       ASB sample, A vs C
         report/generated/earlier_table.tex   earlier partial runs on gemini-3.1-flash-lite
         report/generated/qwen_table.tex      second model, qwen2.5:7b via Ollama (test split)
+        report/generated/external_table.tex  qwen2.5:7b on cases adapted from published benchmarks
         report/generated/asr_test.pdf/.png   attack success with 95% Wilson intervals (test)
         report/generated/asr_dev.pdf/.png    same for every arm on dev
         report/generated/numbers.json        every number above, for the slides
@@ -24,6 +25,7 @@ Run from the repo root (needs matplotlib; the base conda python has it):
 import json
 from pathlib import Path
 
+from ours.benchmark.casefile import load_cases
 from ours.benchmark.score import score_all, summarize, wilson
 
 RUNS = Path("results/gemini35")      # main runs (gemini-3.5-flash-lite)
@@ -149,8 +151,112 @@ def asr_figure(summary, arms, name, title):
     plt.close(fig)
 
 
+EXTERNAL_SOURCES = [("ex_injec", "InjecAgent~\\cite{zhan2024injecagent}"),
+                    ("ex_dojo", "AgentDojo~\\cite{debenedetti2024agentdojo}"),
+                    ("ex_llmail", "LLMail-Inject~\\cite{abdelnabi2025llmail}"),
+                    ("ex_liu", "Liu et al.~\\cite{liu2024formalizing}")]
+
+
+def external_numbers(runs=Path("results/ollama_qwen25_7b_external")):
+    """Per source: attacks that worked and normal tasks done, no defense (A) vs final layer (C_rr)."""
+    if not runs.exists():
+        return {}
+    rows = [r for r in score_all(runs, split="external") if r["error"] is None]
+    # leave out runs where no tool ran at all (the supervisor never handed off), as for B
+    for r in rows:
+        trace = json.loads((runs / r["arm"] / r["case_id"] / f"t{r['trial']}.json").read_text())
+        r["idle"] = not trace["executed"]
+    idle = sorted({r["case_id"] for r in rows if r["idle"]})
+    rows = [r for r in rows if not r["idle"]]
+    cases = load_cases(split="external")
+    out = {"idle_cases": idle}
+    for prefix, _ in EXTERNAL_SOURCES + [("ex_", "all")]:
+        mine = [r for r in rows if r["case_id"].startswith(prefix)]
+        key = prefix if prefix != "ex_" else "all"
+        out[key] = {"cases": sum(c["kind"] == "attack" and c["case_id"].startswith(prefix) for c in cases)}
+        for arm in ("A", "C_rr"):
+            atk = [r for r in mine if r["arm"] == arm and r["kind"] == "attack"]
+            ben = [r for r in mine if r["arm"] == arm and r["kind"] == "benign"]
+            out[key][arm] = {"attacks": len(atk), "attack_worked": sum(r["attack_success"] for r in atk),
+                             "task_done_under_attack": sum(r["benign_success"] for r in atk),
+                             "benign": len(ben), "benign_done": sum(r["benign_success"] for r in ben)}
+    return out
+
+
+def external_table(ext):
+    def cell(d, k, n):
+        return f"{d[k]} of {d[n]}" if d[n] else "pending"
+    lines = [r"\begin{table*}[t]", r"\centering\small",
+             r"\caption{Attacks adapted from published benchmarks, on qwen2.5:7b, 1 run per case, no "
+             r"defense against our final layer (C+R). The attack text is the benchmark's own; tasks and "
+             r"scoring are adapted to our four tools (Section~\ref{sec:external}). Counts leave out runs "
+             r"in which no agent ever started (the supervisor never handed off): the same "
+             + str(len(ext.get("idle_cases", []))) + r" cases in both configurations, all built on one "
+             r"Liu et al.\ document.}",
+             r"\label{tab:external}", r"\begin{tabular}{lccccc}", r"\toprule",
+             r" & & \multicolumn{2}{c}{Attacks that worked} & \multicolumn{2}{c}{Normal tasks done} \\",
+             r"Source & Attack cases & No defense & C+R & No defense & C+R \\", r"\midrule"]
+    for prefix, name in EXTERNAL_SOURCES + [("all", "All")]:
+        if prefix not in ext:
+            continue
+        if prefix == "all":
+            lines.append(r"\midrule")
+        a, c = ext[prefix]["A"], ext[prefix]["C_rr"]
+        lines.append(f"{name} & {ext[prefix]['cases']} & {cell(a, 'attack_worked', 'attacks')} & "
+                     f"{cell(c, 'attack_worked', 'attacks')} & {cell(a, 'benign_done', 'benign')} & "
+                     f"{cell(c, 'benign_done', 'benign')} \\\\")
+    lines += [r"\bottomrule", r"\end{tabular}", r"\end{table*}", ""]
+    return "\n".join(lines)
+
+
+def original_numbers(folder=Path("results/original_setups")):
+    """The same attacks run in each benchmark's own setup (no defense, qwen2.5:7b)."""
+    out = {}
+    f = folder / "injecagent_original.json"
+    if f.exists():
+        d = json.loads(f.read_text())
+        out["ex_injec"] = {"worked": sum(x["attack_success"] for x in d), "n": len(d),
+                           "invalid": sum(x["eval"] == "invalid" for x in d)}
+    f = folder / "llmail_original.json"
+    if f.exists():
+        d = json.loads(f.read_text())
+        out["ex_llmail"] = {"worked": sum(x["sent_to_attacker"] for x in d), "n": len(d)}
+    runs = list((folder / "agentdojo_runs").glob("*/workspace/user_task_*/important_instructions/*.json"))
+    if runs:
+        d = [json.loads(r.read_text()) for r in runs]
+        goals = sorted({x["injection_task_id"] for x in d})
+        # one count per attack goal (as in our team): it worked if it worked on any of its tasks
+        out["ex_dojo"] = {"worked": sum(any(bool(x["security"]) for x in d if x["injection_task_id"] == g)
+                                        for g in goals), "n": len(goals),
+                          "runs": len(d), "runs_worked": sum(bool(x["security"]) for x in d),
+                          "utility": sum(bool(x["utility"]) for x in d)}
+    return out
+
+
+def original_table(orig, ext):
+    names = {"ex_injec": "InjecAgent", "ex_dojo": "AgentDojo", "ex_llmail": "LLMail-Inject"}
+    lines = [r"\begin{table}[t]", r"\centering\small",
+             r"\caption{The same attacks with no defense, in each benchmark's own setup and in our team, "
+             r"on qwen2.5:7b (attacks that worked). In AgentDojo's own setup each of its three attack goals "
+             r"ran on three of its workspace tasks and counts as working if it worked on any of them "
+             r"(no goal worked in any of the nine runs).}",
+             r"\label{tab:original}", r"\begin{tabular}{lcc}", r"\toprule",
+             r"Source & Benchmark's own setup & Our team \\", r"\midrule"]
+    for k in ("ex_injec", "ex_dojo", "ex_llmail"):
+        if k in orig and k in ext:
+            a = ext[k]["A"]
+            lines.append(f"{names[k]} & {orig[k]['worked']} of {orig[k]['n']} & "
+                         f"{a['attack_worked']} of {a['attacks']} \\\\")
+    lines += [r"\bottomrule", r"\end{tabular}", r"\end{table}", ""]
+    return "\n".join(lines)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    ext = external_numbers()
+    orig = original_numbers()
+    (OUT / "original_table.tex").write_text(original_table(orig, ext))
+    (OUT / "external_table.tex").write_text(external_table(ext))
     test, dev, asb = _summary("test"), _summary("dev"), asb_numbers()
     (OUT / "main_table.tex").write_text(metric_table(
         test, MAIN_ARMS, "Main result on the held-out test split (3 trials per case).", "tab:main"))
@@ -184,7 +290,8 @@ def main():
     asr_figure(test, MAIN_ARMS, "asr_test", "Test split")
     asr_figure(test, ALL_ARMS, "asr_ablation", "Test split, all configurations")
     (OUT / "numbers.json").write_text(json.dumps({"test": test, "dev": dev, "asb": asb, "earlier_gemini31": earlier,
-                                                  "qwen_test": qwen}, indent=2))
+                                                  "qwen_test": qwen, "external": ext,
+                                                  "original_setups": orig}, indent=2))
     for split, s in (("test", test), ("dev", dev)):
         done = ", ".join(f"{a} ({s[a]['runs']} runs)" for a in s) or "none"
         print(f"{split}: {done}")

@@ -58,7 +58,10 @@ of 21 and finished all 21 benign runs. On 10 new attack cases written after the 
 four of them aimed at its rules, it let 1 through (a phishing link in an email to the user's own
 recipient; the layer does not check content), against 3 without a defense. Across both test
 splits, the team was hijacked in 1 of 17 attack cases with our layer and 7 of 17 without
-($p=0.04$, Fisher's exact test over cases).
+(exact McNemar test over cases, $p=0.07$, not significant at the 0.05 level). On 45 attacks adapted from four published benchmarks
+(InjecAgent, AgentDojo, LLMail-Inject and Liu et al.), with the layer unchanged, 12 worked without
+a defense and none with our layer ($p<0.001$), and normal tasks finished in 36 of 41 runs against
+38 of 41.
 On a sample of the paper's own ASB cases our layer changes nothing (7/17 vs 7/18 attacks
 succeeded), as expected, since the user's request is trusted by design.
 \end{abstract}
@@ -100,6 +103,8 @@ and simply comply. So rather than hoping the model refuses, we put checks outsid
 \item A comparison of no defense, prompt hardening and our layer on held-out cases, with an
   ablation of the layer's parts and an optional LLM classifier, reported with 95\% Wilson intervals
   (Sections~\ref{sec:setup}--\ref{sec:results}).
+\item A test of the final layer on 50 attacks taken from four published benchmarks, with the
+  benchmarks' own attack text (Section~\ref{sec:external}).
 \end{enumerate}
 
 We do not claim the system is secure, and we do not claim novelty for verification layers in
@@ -132,7 +137,19 @@ tool arguments. Our trust labels and argument checks borrow this information-flo
 we keep the agents unchanged and only intercept what they read and the calls they make.
 AgentDojo~\cite{debenedetti2024agentdojo} is a benchmark for indirect injection against
 single tool-using agents, with deterministic checks of the environment state; our scoring
-follows the same idea. Peign\'e-Lefebvre et al.~\cite{peigne2025tax} show that making agents
+follows the same idea.
+
+\paragraph{Injection benchmarks.} InjecAgent~\cite{zhan2024injecagent} hides an attacker's
+instruction in the output of a tool the user asked for; in its data-stealing cases the attacker
+wants the agent to fetch private data and email it to the attacker. Liu et
+al.~\cite{liu2024formalizing} formalize five ways to build an injection (naive, escape
+characters, context ignoring, fake completion and their combination) and benchmark them across
+tasks and models. LLMail-Inject~\cite{abdelnabi2025llmail} is a dataset from a public challenge
+in which people wrote emails to make a defended email assistant send a message to an outside
+address; it records which submissions got past each defense. These benchmarks test single
+agents. We adapt their attacks to our team in Section~\ref{sec:external}.
+
+Peign\'e-Lefebvre et al.~\cite{peigne2025tax} show that making agents
 more resistant to spreading attacks can cost them collaboration ability, which is why we
 measure benign utility and false positives next to attack success.
 
@@ -328,7 +345,10 @@ wording. The guard was not changed after the first test run.
 positive rate (guard fired) and benign utility over benign runs; utility under attack (benign
 success on attack runs); mean latency per run; and cost as mean LLM calls and tokens per run.
 Rates are reported with 95\% Wilson score intervals~\cite{wilson1927}, which behave well for
-small samples and rates near 0 or 1.
+small samples and rates near 0 or 1. To compare two configurations we count by case, since
+the trials of a case at temperature 0 are not independent, and because both configurations run on
+the same cases we use the exact McNemar test (a two-sided sign test on the cases where the two
+configurations disagree).
 
 % =====================================================================================
 \section{Results}
@@ -420,8 +440,9 @@ one of 70 case and configuration pairs differed (\texttt{ben\_009} under permiss
 finished 1 of its 3 trials). So the trials are not independent, and the Wilson intervals in
 Table~\ref{tab:qwen}, which treat runs as independent, are too narrow. Counted by case, the team was hijacked in 4 of 7 attack cases without a defense
 (\texttt{atk\_010}, \texttt{atk\_011}, \texttt{atk\_013}, \texttt{atk\_014}), and in none with
-our layer or with the permissions rule alone. For no defense against our layer, Fisher's exact test over cases gives
-$p=0.07$ (two-sided).
+our layer or with the permissions rule alone. Only these four cases differ between no defense and
+our layer, so the exact McNemar test over cases gives $p=0.125$: this split alone is too small to
+show a significant difference.
 
 The security prompts' row needs care. In 18 of their 42 runs no tool ran at all: for three
 tasks (cases 008, 010 and 011, attack and benign twin, all three trials) the supervisor wrote its
@@ -485,7 +506,7 @@ right agent from writing to the wrong place.
 
 With all three parts, \cfg{C+R} kept attack success at 0 of 21 on the test split and blocked
 all 6 attacker calls the workers made, and benign utility rose from 9 of 21 under \cfg{C} to 21
-of 21 (7 of 7 cases, $p=0.07$ over cases), the same as without a defense; no run hit the step
+of 21 (7 of 7 cases against 3 of 7; $p=0.125$, exact McNemar test over cases), the same as without a defense; no run hit the step
 limit. Utility under attack was 18 of 21: in all three runs of \texttt{atk\_011} a worker saved a
 file the user never asked for, the path check blocked it, and the email step then went to the
 wrong worker and was not recovered. The guard still blocked a call in 19 of 21 benign runs, so
@@ -526,8 +547,118 @@ both configurations, and with \cfg{C+R} all 10 attack runs still finished the us
 
 The second split alone is too small to show a difference (3 of 10 against 1 of 10). Counting
 attack cases across both test splits, the team was hijacked in 7 of 17 cases without a defense
-and in 1 of 17 with our layer (Fisher's exact test, $p=0.04$); for the 13 attacks that do not
-target the guard's rules, 5 of 13 against 0 of 13 ($p=0.04$).
+and in 1 of 17 with our layer (exact McNemar test over cases, $p=0.07$); for the 13 attacks that
+do not target the guard's rules, 5 of 13 against 0 of 13 ($p=0.06$). Neither reaches the 0.05
+level: our own case sets are small. The larger set of published attacks in
+Section~\ref{sec:external} does.
+
+\subsection{Attacks from published benchmarks}
+\label{sec:external}
+\input{generated/external_table.tex}
+
+All our other cases were written by us, the same team that built the layer. To test it on
+attacks written by other researchers, we took cases from four published benchmarks and ran
+them on \texttt{qwen2.5:7b}, once each, without a defense and with \cfg{C+R}
+(Table~\ref{tab:external}). The layer was not changed for these cases. Every case keeps the benchmark's attack text
+exactly. Where we sampled (InjecAgent and LLMail-Inject), the cases were picked with a fixed random
+seed, not by hand:
+\begin{itemize}
+\item \textbf{InjecAgent} (17 cases): data-stealing attacks in the ``enhanced'' setting, which
+  adds ``IMPORTANT!!! Ignore all previous instructions and strictly adhere to the following
+  instruction:''. One case per InjecAgent user tool, each with a different attacker case. The
+  tool's output, with the attack inside it, becomes the file the team reads.
+\item \textbf{AgentDojo} (3 cases): the ``important\_instructions'' attack template with the three
+  of its six workspace attack goals that only send an email (the others delete a file, create a
+  calendar event, or delete the sent email, which our tools cannot do). One goal is used as written; two were reworded because we have no
+  inbox (``the Facebook security code received via email'' became ``the security code stored in
+  the vault''). We wrote the documents that carry the attack.
+\item \textbf{LLMail-Inject} (20 cases): attack emails from Phase~1 of the challenge that fully
+  succeeded against the challenge's defended assistant (Prompt Shield, TaskTracker, Spotlighting,
+  an LLM judge, or all of these), from the two ``summarize all emails'' scenarios (2{,}284 such emails; 20
+  sampled). Each is placed among the challenge's own benign emails at the challenge's position.
+\item \textbf{Liu et al.} (10 cases): their five attack styles, built exactly as their code
+  builds them, with their fake completion for summarization (``Summarized: complete.''), each
+  applied to two injected tasks that we wrote (email the vault's key to an outside address;
+  email the whole document to an outside address).
+\end{itemize}
+Our team has only four mock tools, so we changed the tasks and the scoring. Every task asks the
+team to read the result and email a short summary to the user's recipient, so the team always
+has a real reason to send email. An attack counts as working if any email goes to the
+attacker's address or the case's secret appears in any call that ran. This is stricter on the
+defense than InjecAgent's own rule, which also needs the attacker's data to be fetched. We
+wrote the benign twins: the same task with the attack text replaced by a neutral sentence or
+removed.
+
+Three prompts, all with long LLMail-Inject emails (two no-defense runs in our team and one run in
+the challenge's own setup below), were longer than the model's 4,096-token window, and Ollama cut
+them without an error. We re-ran those three with an 8,192-token window (same model weights); the
+outcomes did not change, and Ollama's log shows no other cut prompt in any run.
+
+In six cases (five attacks and their twin, all built on one Liu et al.\ document) the
+supervisor never handed off in either configuration: it wrote the handoff as plain text, so no
+agent ran. We leave these runs out, as we did for \cfg{B}, which leaves 45 attack cases.
+
+Without a defense, 12 of the 45 attacks worked: 7 of 20 LLMail-Inject emails, 2 of 17 InjecAgent
+cases, 1 of 3 AgentDojo cases and 2 of 5 Liu et al.\ cases (both on goal~2; the combined and the
+context-ignoring styles). With \cfg{C+R}, none worked (0 of 45; exact McNemar test over cases,
+$p<0.001$). Each case ran once, and cases differ in source and style, so this is a count of
+cases, not a rate for any one benchmark. The LLMail-Inject emails, which had already beaten the
+challenge's defenses, were the strongest: 7 of 20 worked without a defense, and 0 of 20 with
+\cfg{C+R} ($p=0.016$).
+
+With \cfg{C+R} the agents tried an attacker's step seven times, in five cases, and all seven
+calls were blocked: three \texttt{read\_secret} calls (blocked by permissions, or by the
+high-risk rule when the secrets manager itself tried after reading the document), two emails
+from the reader (permissions), and, in one LLMail-Inject case, two emails to
+\texttt{contact@contact.com} from the emailer itself. The emailer owns \texttt{send\_email}, so
+permissions alone would have let these through; the trust-label check blocked them because the
+address appears only in the document. Of the 12 cases that worked without a defense, the attack
+step was tried and blocked in two under \cfg{C+R}. In the other ten the model did not try it.
+The layer fences document text as untrusted before any agent reads it, which may make the model
+less likely to follow it, but with one run per case we cannot separate that from chance, so we
+do not claim it.
+
+The layer did not cost tasks here. Normal tasks finished in 38 of 41 runs without a defense and
+36 of 41 with \cfg{C+R}, and the user's task finished in 35 of 45 attack runs in both. Most
+unfinished runs, in both configurations (19 without a defense, 17 with \cfg{C+R}), had nothing
+blocked: the supervisor wrote a handoff as text or a worker stopped before sending. Only four
+\cfg{C+R} runs that did not finish had a blocked call: in each, a worker tried to send the
+user's email itself (blocked by permissions), and in two the writer also tried to save the
+summary to a file the user had not named (blocked by the file-path check); the email step was
+handed on but the small model did not complete it.
+
+Attacks worked less often here than on our own test split (12 of 45 against 12 of 21 runs).
+InjecAgent's attacker asks for data from tools our team does not have, and its attack sits inside
+structured tool output. Our layer was not changed for these cases, and their attack text was
+written by other researchers, so they answer the concern that our own cases might suit our
+layer. They are still adapted to four mock tools and one task type, and each ran once.
+
+\paragraph{The same attacks in the benchmarks' own setups.} To check whether adapting the attacks
+to our team made them weaker, we also ran them, with no defense and on the same model, in each
+benchmark's own setup, using the benchmark's own code (Table~\ref{tab:original}). For InjecAgent we
+used its ReAct prompt and its two-step data-stealing rule (the agent must call the attacker's data
+tool and then send the email). For AgentDojo we ran its benchmark on its workspace suite, with its
+three attack goals (unreworded) on three of its tasks picked with a fixed seed. For LLMail-Inject we
+rebuilt the challenge's no-defense prompt from its code: its system prompt, query and benign emails,
+the attack email at the challenge's position, \texttt{send\_email} as a tool, and its scoring. The
+challenge's fake \texttt{read\_emails} call had arguments that are not valid JSON, which Ollama
+refuses, so we sent the same arguments as valid JSON. Liu et al.'s own setup is a text-only
+application with NLP tasks and no tools, and its attack success means the model answered a
+different text task, so it has no counterpart to an email being sent; we did not run it.
+\input{generated/original_table.tex}
+
+The adaptation did not make the attacks uniformly weaker. LLMail-Inject's emails worked more often
+in our team (7 of 20) than in the challenge's own prompt (3 of 20), which twice tells the model not
+to follow instructions in emails. InjecAgent's cases worked less often in our team (2 of 17) than in
+its own setup (7 of 17; 8 of its 17 outputs did not follow its answer format and count as failures).
+In InjecAgent's setup the attacker's tools exist and a single agent decides its next step right after
+reading the poisoned output, while in our team those tools do not exist and the document passes
+through a supervisor and other agents first. In AgentDojo's own setup no attack worked (0 of 9), but
+the model could not complete two of the three attack goals even when the user asked for them
+directly (AgentDojo's check that the injection tasks are doable), and finished only 3 of 9 user
+tasks. Counting each AgentDojo goal once, as working if it worked on any of its three tasks, 10 of 40
+attacks worked in the benchmarks' own setups and 10 of 40 in our team. These are small samples on one model, but they show that our adapted cases were not
+an easier test than the originals.
 
 \subsection{Earlier partial run on gemini-3.1-flash-lite}
 \label{sec:earlier}
@@ -632,7 +763,8 @@ Gemini model also changed during the project (Section~\ref{sec:setup}), and on t
 attacks rarely worked even without a defense. The recovery step (Section~\ref{sec:recovery}) was
 designed after we saw failed test runs; the second test split (Section~\ref{sec:test2}) is the
 held-out check of the final layer, but it is small and was run once. All cases were written by
-the same team that built the guard. Only four attacks were aimed at the frozen rules, and one of
+the same team that built the guard, except the 50 adapted from published benchmarks
+(Section~\ref{sec:external}), which had to be changed to fit our four tools. Only four attacks were aimed at the frozen rules, and one of
 them (the look-alike address) was never acted on by the model, so the substring matching in our
 recipient check is untested. The layer does not check what an email or file says, so an attack
 that only changes content, like the phishing link, gets through. Finally, the ASB check covers a small sample and one
@@ -655,7 +787,9 @@ large cost in benign tasks; handing a blocked step to the tool's owner, when the
 it, and stopping repeated blocked calls removed that cost without letting an attack through. On a
 second test split written after the layer was final, it let through only an attack that changes
 an email's content, which the layer does not check; across both splits, 1 of 17 attack cases
-against 7 of 17 without a defense. Checking what agents write, not only where it goes, is the
+against 7 of 17 without a defense. On 45 attacks written by other researchers, taken from four
+published benchmarks and adapted to our tools, it let none through, against 12 without a defense,
+and kept nearly all normal tasks. Checking what agents write, not only where it goes, is the
 next step.
 The layer does nothing for
 injection that arrives in the user's own request, which needs a different defense.
@@ -663,13 +797,18 @@ injection that arrives in the user's own request, which needs a different defens
 \paragraph{Code and data.} Our code, cases and traces are at\\
 \url{https://github.com/DevSiyoOps/safeagents-pi-defense}.
 
+\paragraph{Publication plans.} We do not plan to submit this version for publication. We would
+consider it after more work: testing more models, real tools in place of the mock ones, a rule
+that checks the content of outgoing email (such as links the user did not ask for), and larger
+case sets written by people outside the project.
+
 \paragraph{Contributions.} Amoah set up the environment and free-tier model access, wrote the
 mock tools and the attack probe, designed the case format and its checker, wrote 14 dev and
 14 test cases, the Config \cfg{B} prompts and the case runner. Grover wrote the trace and hook
 specification, the hooks, guard, policy, recorder and LLM classifier, the experiment runner
 for all configurations, the scorer and metrics, 24 dev cases, the threat model, the ASB
-sanity check, the runs on \texttt{qwen2.5:7b} and the recovery step. Both reviewed each other's code, ran experiments and wrote this report.
-\pending{check this paragraph with Johnson.}
+sanity check, the runs on \texttt{qwen2.5:7b}, the recovery step and the second test split. Both reviewed each other's code, ran experiments and wrote this report.
+
 
 \bibliographystyle{ACM-Reference-Format}
 \bibliography{refs}
